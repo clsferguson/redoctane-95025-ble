@@ -18,13 +18,13 @@ py -m pip install esptool
 py -m esptool --chip esp32 --port COM4 write-flash 0x0000 redoctane-95025-usb.bin
 ```
 
-## Update over Wi-Fi
+## Wi-Fi settings and updates
 
 1. Turn the guitar **off**. Hold **Start and Select** together, turn the guitar on, and keep holding for about one second. Both buttons must be wired to the ESP32 as listed below. For a bench test with the case open, tapping **BOOT three times quickly** while the ESP32 is running enters the same mode.
 2. Join the **RedOctane-95025-Update** Wi-Fi network with password **`RedOctane`**. If you built with a custom password, use that password instead.
-3. Open **http://192.168.4.1/** and install **`redoctane-95025-ota.bin`**. Leave the guitar powered during the upload. After a successful upload the guitar restarts in Bluetooth mode.
+3. Open **http://192.168.4.1/**. Configure the controller there, or install **`redoctane-95025-ota.bin`** to update the firmware. Leave the guitar powered during the upload. After a successful upload the guitar restarts in Bluetooth mode.
 
-Wi-Fi update mode times out after ten minutes. Powering on with the buttons released starts Bluetooth mode. Browser updates preserve the saved whammy endpoints. If you're upgrading from a build with a different hotspot password, use the old password for that upload. The new password takes effect the next time you enter update mode.
+Wi-Fi mode times out after ten minutes. Powering on with the buttons released starts Bluetooth mode. Browser updates preserve the saved controller settings. If you're upgrading from a build with a different hotspot password, use the old password for that upload. The new password takes effect the next time you enter Wi-Fi mode.
 
 ## Wire the guitar
 
@@ -47,7 +47,14 @@ Keep the strum switches mounted on the stock board and electrically isolate thei
 
 Power the ESP32 through Micro-USB or from a regulated 5 V supply on its verified 5 V input. Use the ESP32's **3.3 V** rail for the whammy.
 
-Calibrate the whammy before closing the case. Start with the bar released and the firmware running. Hold **BOOT**, move the bar fully in and back to rest, pause briefly, then release **BOOT**. Hold BOOT for at least one second during this procedure. The ESP32 saves the endpoints across restarts. The Z axis stays at zero until the first successful calibration.
+Calibrate the whammy from the Wi-Fi page with the case closed.
+
+1. Leave the bar at rest and select **Capture released**.
+2. Hold the bar fully pressed and select **Capture fully pressed**. The live ADC reading should move between the two positions.
+3. Set the **whammy dead zone** and select **Save settings**. The default is **3%** of calibrated travel at the released end, adjustable from **0–30%**. Movement past that point is scaled so full travel still reaches 100%.
+4. Select **Restart in Bluetooth mode** to use the saved settings. The page also has a **Swap strum up and down** setting.
+
+The Z axis stays at zero until a calibration is saved.
 
 In Clone Hero, map all five frets, both strum directions, Start, Select, and the Z axis. Select can also be used for Star Power.
 

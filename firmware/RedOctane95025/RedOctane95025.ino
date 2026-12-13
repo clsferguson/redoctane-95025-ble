@@ -1,11 +1,10 @@
 #include <Arduino.h>
 #include <BleGamepad.h>
-#include <Preferences.h>
 
+#include "ControllerSettings.h"
 #include "WifiUpdate.h"
 
 namespace {
-constexpr uint8_t whammyPin = 34;
 constexpr uint8_t startPin = 21;
 constexpr uint8_t selectPin = 22;
 constexpr uint8_t bootPin = 0;
@@ -14,8 +13,6 @@ constexpr uint32_t debounceMs = 5;
 constexpr uint32_t calibrationHoldMs = 1000;
 constexpr uint32_t updateTapMaximumMs = 350;
 constexpr uint32_t updateTapWindowMs = 1500;
-constexpr int minimumCalibrationSpan = 64;
-constexpr int axisMaximum = 32767;
 constexpr int axisReportThreshold = 128;
 
 struct ButtonInput {
@@ -57,11 +54,8 @@ ButtonInput& bootButton = buttons[sizeof(buttons) / sizeof(buttons[0]) - 1];
 
 BleGamepad gamepad("RedOctane 95025 BLE", "DIY Guitar");
 BleGamepadConfiguration configuration;
-Preferences preferences;
+ControllerSettings settings;
 
-bool storageAvailable = false;
-int releasedAdc = 0;
-int pressedAdc = 0;
 int lowSample = 0;
 int highSample = 0;
 int filteredAdc = 0;
@@ -124,23 +118,15 @@ void updateCalibration(bool bootPressed, uint32_t now) {
 
   // The user returns the bar to rest before releasing BOOT.
   const bool restsAtLow = abs(filteredAdc - lowSample) <= abs(filteredAdc - highSample);
-  releasedAdc = restsAtLow ? lowSample : highSample;
-  pressedAdc = restsAtLow ? highSample : lowSample;
-  const uint32_t endpoints = (static_cast<uint32_t>(pressedAdc) << 16) | releasedAdc;
-  if (storageAvailable && preferences.putUInt("endpoints", endpoints) == sizeof(endpoints)) {
-    Serial.printf("Whammy calibration saved (%d to %d).\n", releasedAdc, pressedAdc);
+  settings.releasedAdc = restsAtLow ? lowSample : highSample;
+  settings.pressedAdc = restsAtLow ? highSample : lowSample;
+  if (saveControllerSettings(settings)) {
+    Serial.printf("Whammy calibration saved (%u to %u).\n", settings.releasedAdc, settings.pressedAdc);
   } else {
     Serial.println("Whammy calibration is active until the next restart.");
   }
 }
 
-int readWhammyAxis() {
-  if (abs(pressedAdc - releasedAdc) < minimumCalibrationSpan) {
-    return 0;
-  }
-  const long axis = map(filteredAdc, releasedAdc, pressedAdc, 0, axisMaximum);
-  return constrain(axis, 0L, static_cast<long>(axisMaximum));
-}
 }  // namespace
 
 void setup() {
@@ -148,16 +134,19 @@ void setup() {
   for (auto& button : buttons) {
     button.begin();
   }
-  startWifiUpdateIfRequested(startPin, selectPin);
-
   analogReadResolution(12);
   analogSetPinAttenuation(whammyPin, ADC_11db);
+  settings = loadControllerSettings();
+  startWifiUpdateIfRequested(startPin, selectPin, settings);
   filteredAdc = analogRead(whammyPin);
-  storageAvailable = preferences.begin("whammy", false);
-  if (storageAvailable) {
-    const uint32_t endpoints = preferences.getUInt("endpoints", 0);
-    releasedAdc = endpoints & 0xffff;
-    pressedAdc = endpoints >> 16;
+  if (settings.reverseStrum) {
+    for (auto& button : buttons) {
+      if (button.pin == 18) {
+        button.hidButton = BUTTON_7;
+      } else if (button.pin == 19) {
+        button.hidButton = BUTTON_6;
+      }
+    }
   }
 
   configuration.setButtonCount(testButton);
@@ -165,7 +154,7 @@ void setup() {
   configuration.setWhichAxes(false, false, true, false, false, false, false, false);
   configuration.setWhichSpecialButtons(false, false, false, false, false, false, false, false);
   configuration.setAxesMin(0);
-  configuration.setAxesMax(axisMaximum);
+  configuration.setAxesMax(whammyAxisMaximum);
   configuration.setAutoReport(false);
   gamepad.begin(&configuration);
 }
@@ -193,8 +182,8 @@ void loop() {
       }
     }
 
-    const int axis = readWhammyAxis();
-    const bool atEndpoint = axis == 0 || axis == axisMaximum;
+    const int axis = settings.whammyAxis(filteredAdc);
+    const bool atEndpoint = axis == 0 || axis == whammyAxisMaximum;
     if (!wasConnected || abs(axis - lastAxisReport) >= axisReportThreshold ||
         (atEndpoint && axis != lastAxisReport)) {
       gamepad.setZ(axis);
