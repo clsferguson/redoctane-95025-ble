@@ -7,7 +7,7 @@ This firmware turns the original ESP-WROOM-32 dev board into a Bluetooth LE game
 1. In GitHub Actions, open the latest successful **Build ESP32 firmware** run and download its **redoctane-95025-esp32** artifact.
 2. Extract `redoctane-95025-usb.bin`. Close other programs using the serial port. In Chrome or Edge, open [ESPHome Web](https://web.esphome.io/), choose **Connect**, select the board's serial port, and then choose **Install** and the USB file. With an address-aware flasher, write the whole file at **`0x0000`**. The merged image installs the bootloader, partition table, and application. Flashing it can overwrite existing firmware and saved settings.
 3. Connect the board to a PC with Micro-USB and pair **RedOctane 95025 BLE** in Windows Bluetooth settings.
-4. Run `joy.cpl`, select the gamepad and open **Properties**. Tap **BOOT** while the firmware is running and confirm that button **10** lights up. Holding BOOT during reset puts the chip in flashing mode.
+4. Run `joy.cpl`, select the gamepad and open **Properties**. Briefly short **GPIO25** to **GND** on the bare board to test **Button 1**. Holding BOOT during reset puts the chip in flashing mode. If Windows still shows Button 10 after an update, remove the guitar from Bluetooth settings and pair it again.
 
 The target is **ESP32 Dev Module**, with **4 MB flash** and **DIO** mode.
 
@@ -22,9 +22,17 @@ py -m esptool --chip esp32 --port COM4 write-flash 0x0000 redoctane-95025-usb.bi
 
 1. Turn the guitar **off**. Hold **Start and Select** together, turn the guitar on, and keep holding for about one second. Both buttons must be wired to the ESP32 as listed below. For a bench test with the case open, tapping **BOOT three times quickly** while the ESP32 is running enters the same mode.
 2. Join the **RedOctane-95025-Update** Wi-Fi network with password **`RedOctane`**. If you built with a custom password, use that password instead.
-3. Open **http://192.168.4.1/**. Configure the controller there, or install **`redoctane-95025-ota.bin`** to update the firmware. Leave the guitar powered during the upload. After a successful upload the guitar restarts in Bluetooth mode.
+3. Open **http://192.168.4.1/**. Configure the controller there, or install **`redoctane-95025-ota.bin`** to update the firmware. Leave the guitar powered during the upload. After a successful upload the guitar starts in normal mode.
 
-Wi-Fi mode times out after ten minutes. Powering on with the buttons released starts Bluetooth mode. Browser updates preserve the saved controller settings. If you're upgrading from a build with a different hotspot password, use the old password for that upload. The new password takes effect the next time you enter Wi-Fi mode.
+The setup hotspot times out after ten minutes. If you're upgrading from a build with a different hotspot password, use that build's password for the upload.
+
+### Home Wi-Fi and Bluetooth
+
+1. Open the setup hotspot page and enter your **2.4 GHz** Wi-Fi network name and password under **Home Wi-Fi**. Select **Save Wi-Fi**. The page generates a separate settings password if you leave that field blank the first time.
+2. Note the settings password and select **Restart guitar**. The guitar starts Bluetooth and attempts to join the saved Wi-Fi network while it is powered. It retries if the network is unavailable.
+3. On your home network, open [redoctane-95025.local](http://redoctane-95025.local/), or look up the IP address for `redoctane-95025` in your router's device list. Sign in as **`guitar`** with the settings password. Calibration, controller settings, and firmware uploads are available there.
+
+Wi-Fi credentials are saved on the ESP32. To change them, re-enter the setup hotspot with **Start + Select** at power-on. Browser updates preserve saved settings.
 
 ## Wire the guitar
 
@@ -52,7 +60,7 @@ Calibrate the whammy from the Wi-Fi page with the case closed.
 1. Leave the bar at rest and select **Capture released**.
 2. Hold the bar fully pressed and select **Capture fully pressed**. The live ADC reading should move between the two positions.
 3. Set the **whammy dead zone** and select **Save settings**. The default is **3%** of calibrated travel at the released end, adjustable from **0–30%**. Movement past that point is scaled so full travel still reaches 100%.
-4. Select **Restart in Bluetooth mode** to use the saved settings. The page also has a **Swap strum up and down** setting.
+4. Select **Restart guitar** to apply the saved settings. The page also has a **Swap strum up and down** setting.
 
 The Z axis stays at zero until a calibration is saved.
 

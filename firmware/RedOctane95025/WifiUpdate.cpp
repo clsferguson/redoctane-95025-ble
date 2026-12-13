@@ -2,6 +2,8 @@
 #include "ControllerSettings.h"
 
 #include <Arduino.h>
+#include <ESPmDNS.h>
+#include <Preferences.h>
 #include <Update.h>
 #include <WebServer.h>
 #include <WiFi.h>
@@ -9,13 +11,45 @@
 #include <esp_ota_ops.h>
 #include <esp_random.h>
 #include <esp_system.h>
+#include <atomic>
+#include <cctype>
+#include <cstring>
 
 namespace {
 constexpr char wifiName[] = "RedOctane-95025-Update";
+constexpr char hostname[] = "redoctane-95025";
+constexpr char webUser[] = "guitar";
+constexpr char webRealm[] = "RedOctane settings";
 constexpr uint32_t updateFlag = 0x95025a71;
 constexpr uint32_t updateWindowMs = 10 * 60 * 1000;
+constexpr uint32_t reconnectIntervalMs = 30000;
 constexpr uint32_t startupChordDebounceMs = 75;
 RTC_NOINIT_ATTR uint32_t rebootMode;
+std::atomic<int> latestWhammyAdc{0};
+
+struct HomeWifiSettings {
+  char ssid[33]{};
+  char networkPassword[65]{};
+  char webPassword[64]{};
+};
+
+HomeWifiSettings homeWifi;
+
+bool loadHomeWifi(HomeWifiSettings& network) {
+  Preferences prefs;
+  return prefs.begin("home-wifi", true) &&
+         prefs.getBytesLength("network-v1") == sizeof(network) &&
+         prefs.getBytes("network-v1", &network, sizeof(network)) == sizeof(network) &&
+         network.ssid[0] && !network.ssid[sizeof(network.ssid) - 1] &&
+         !network.networkPassword[sizeof(network.networkPassword) - 1] &&
+         !network.webPassword[sizeof(network.webPassword) - 1] && strlen(network.webPassword) >= 12;
+}
+
+bool saveHomeWifi(const HomeWifiSettings& network) {
+  Preferences prefs;
+  return prefs.begin("home-wifi", false) &&
+         prefs.putBytes("network-v1", &network, sizeof(network)) == sizeof(network);
+}
 
 #define GUITAR_STRING_(value) #value
 #define GUITAR_STRING(value) GUITAR_STRING_(value)
@@ -50,7 +84,7 @@ String randomHex() {
   return hex;
 }
 
-String updatePage(const String& token) {
+String updatePage(const String& token, bool setupHotspot) {
   String page = R"HTML(<!doctype html>
 <html lang="en">
 <meta charset="utf-8">
@@ -77,7 +111,7 @@ button:disabled{cursor:default}input[type=number]{width:4.5rem}output{font-varia
     <input id="dead-zone" type="number" min="0" max="30" step="1" required></p>
     <p><label><input id="reverse-strum" type="checkbox"> Swap strum up and down</label></p>
     <button id="save" disabled>Save settings</button>
-    <button id="restart" type="button">Restart in Bluetooth mode</button>
+    <button id="restart" type="button">Restart guitar</button>
   </form>
 </section>
 <section>
@@ -87,7 +121,23 @@ button:disabled{cursor:default}input[type=number]{width:4.5rem}output{font-varia
     <p><input id="firmware" type="file" accept=".bin" required></p>
     <button id="upload">Install firmware</button>
   </form>
-</section>
+</section>)HTML";
+  if (setupHotspot) {
+    page += R"HTML(<section>
+  <h2>Home Wi-Fi</h2>
+  <form id="network">
+    <p><label for="ssid">2.4 GHz network name</label><br>
+    <input id="ssid" maxlength="32" autocomplete="off" required></p>
+    <p><label for="network-key">Network password</label><br>
+    <input id="network-key" type="password" maxlength="64" autocomplete="off"></p>
+    <p><label for="web-key">Settings password</label><br>
+    <input id="web-key" type="password" minlength="12" maxlength="63" autocomplete="new-password"><br>
+    <small>Leave blank to keep the current settings password or generate one during first setup.</small></p>
+    <button id="save-network">Save Wi-Fi</button>
+  </form>
+</section>)HTML";
+  }
+  page += R"HTML(
 <p id="status" role="status"></p>
 <script>
 const token = ")HTML";
@@ -124,6 +174,7 @@ function setBusy(value) {
   for (const id of ['capture-rest','capture-full','save','restart','upload']) {
     el(id).disabled = value || (!loaded && ['capture-rest','capture-full','save'].includes(id));
   }
+  if (el('save-network')) el('save-network').disabled = value;
 }
 
 async function capture(rest) {
@@ -176,6 +227,25 @@ el('restart').onclick = async () => {
     setBusy(false);
   }
 };
+
+el('network')?.addEventListener('submit', async event => {
+  event.preventDefault();
+  if (busy) return;
+  setBusy(true);
+  try {
+    const body = new URLSearchParams({
+      ssid: el('ssid').value, password: el('network-key').value, webPassword: el('web-key').value
+    });
+    const response = await request('/network', {method:'POST', body});
+    message(await response.text());
+    el('network-key').value = '';
+    el('web-key').value = '';
+  } catch (error) {
+    message(error.message);
+  } finally {
+    setBusy(false);
+  }
+});
 
 el('update').addEventListener('submit', async event => {
   event.preventDefault();
@@ -256,37 +326,105 @@ int sampleWhammy() {
   return (sum + samples / 2) / samples;
 }
 
-void serveUpdate(const String& token, ControllerSettings& settings) {
+void serveUpdate(const String& token, ControllerSettings& settings, const HomeWifiSettings* network = nullptr) {
   WebServer server(80);
+  const bool setupHotspot = network == nullptr;
   const char* headers[] = {"Content-Length", "Content-Type", "X-Update-Token"};
   server.collectHeaders(headers, sizeof(headers) / sizeof(headers[0]));
   int responseCode = 400;
   const char* responseText = "Choose an ESP32 application file ending in -ota.bin.";
 
-  server.on("/", HTTP_GET, [&] {
-    server.sendHeader("Cache-Control", "no-store");
-    server.send(200, "text/html", updatePage(token));
-  });
+  auto signedIn = [&] {
+    return setupHotspot || server.authenticate(webUser, network->webPassword);
+  };
+  auto challenge = [&] {
+    server.requestAuthentication(DIGEST_AUTH, webRealm, "Sign in to manage the guitar.");
+  };
   auto authorized = [&] {
+    if (!signedIn()) {
+      challenge();
+      return false;
+    }
     if (server.header("X-Update-Token") == token) {
       return true;
     }
     server.send(403, "text/plain", "Reload the update page and try again.");
     return false;
   };
-  auto restartBluetooth = [&] {
+  auto restartGuitar = [&] {
     delay(1000);
     ESP.restart();
   };
+  server.on("/", HTTP_GET, [&] {
+    if (!signedIn()) {
+      challenge();
+      return;
+    }
+    server.sendHeader("Cache-Control", "no-store");
+    server.send(200, "text/html", updatePage(token, setupHotspot));
+  });
+  if (setupHotspot) {
+    server.on("/network", HTTP_POST, [&] {
+      if (!authorized()) return;
+      const String ssid = server.arg("ssid");
+      const String password = server.arg("password");
+      const String webPassword = server.arg("webPassword");
+      HomeWifiSettings next;
+      bool validNetworkPassword = password.isEmpty() || (password.length() >= 8 && password.length() <= 63);
+      if (password.length() == 64) {
+        validNetworkPassword = true;
+        for (char ch : password) {
+          if (!std::isxdigit(static_cast<unsigned char>(ch))) {
+            validNetworkPassword = false;
+            break;
+          }
+        }
+      }
+      if (ssid.isEmpty() || ssid.length() >= sizeof(next.ssid) || strlen(ssid.c_str()) != ssid.length() ||
+          !validNetworkPassword || strlen(password.c_str()) != password.length() ||
+          (!webPassword.isEmpty() && (webPassword.length() < 12 ||
+            webPassword.length() >= sizeof(next.webPassword) || strlen(webPassword.c_str()) != webPassword.length()))) {
+        server.send(400, "text/plain", "Check the Wi-Fi name and passwords. The settings password must be 12–63 bytes.");
+        return;
+      }
+      String generatedPassword;
+      if (!webPassword.isEmpty()) {
+        webPassword.toCharArray(next.webPassword, sizeof(next.webPassword));
+      } else {
+        HomeWifiSettings saved;
+        if (loadHomeWifi(saved)) {
+          std::memcpy(next.webPassword, saved.webPassword, sizeof(next.webPassword));
+        } else {
+          generatedPassword = randomHex();
+          generatedPassword.toCharArray(next.webPassword, sizeof(next.webPassword));
+        }
+      }
+      ssid.toCharArray(next.ssid, sizeof(next.ssid));
+      password.toCharArray(next.networkPassword, sizeof(next.networkPassword));
+      if (!saveHomeWifi(next)) {
+        server.send(500, "text/plain", "Wi-Fi settings could not be saved. Try again.");
+        return;
+      }
+      String response = "Wi-Fi saved. Restart the guitar, then visit http://redoctane-95025.local/ on your home network. Sign in as guitar.";
+      if (!generatedPassword.isEmpty()) {
+        response += " Your settings password is ";
+        response += generatedPassword;
+        response += ". Save it before restarting.";
+      }
+      server.sendHeader("Cache-Control", "no-store");
+      server.send(200, "text/plain", response);
+    });
+  }
   server.on("/whammy", HTTP_GET, [&] {
     if (!authorized()) return;
     char json[24];
-    snprintf(json, sizeof(json), "{\"adc\":%d}", sampleWhammy());
+    snprintf(json, sizeof(json), "{\"adc\":%d}", setupHotspot ? sampleWhammy() : latestWhammyAdc.load());
     server.sendHeader("Cache-Control", "no-store");
     server.send(200, "application/json", json);
   });
   server.on("/settings", HTTP_GET, [&] {
     if (!authorized()) return;
+    if (!setupHotspot) settings = loadControllerSettings();
     char json[120];
     snprintf(json, sizeof(json),
              "{\"released\":%u,\"pressed\":%u,\"calibrated\":%s,\"deadZone\":%u,\"reverseStrum\":%s}",
@@ -320,17 +458,21 @@ void serveUpdate(const String& token, ControllerSettings& settings) {
       return;
     }
     settings = next;
-    server.send(200, "text/plain", "Settings saved. Restart in Bluetooth mode to play.");
+    server.send(200, "text/plain", "Settings saved. Restart the guitar to apply them.");
   });
   server.on("/restart", HTTP_POST, [&] {
     if (!authorized()) return;
-    server.send(200, "text/plain", "Restarting in Bluetooth mode.");
-    restartBluetooth();
+    server.send(200, "text/plain", "Restarting the guitar.");
+    restartGuitar();
   });
   server.on("/update", HTTP_POST, [&] {
+    if (responseCode == 401) {
+      challenge();
+      return;
+    }
     server.send(responseCode, "text/plain", responseText);
     if (responseCode == 200) {
-      restartBluetooth();
+      restartGuitar();
     }
   }, [&] {
     if (!server.hasRaw()) {
@@ -343,6 +485,10 @@ void serveUpdate(const String& token, ControllerSettings& settings) {
       case RAW_START: {
         responseCode = 400;
         responseText = "The file does not fit the ESP32 update partition.";
+        if (!signedIn()) {
+          responseCode = 401;
+          break;
+        }
         if (server.header("X-Update-Token") != token) {
           responseCode = 403;
           responseText = "Reload the update page and try again.";
@@ -383,7 +529,7 @@ void serveUpdate(const String& token, ControllerSettings& settings) {
         if (responseCode == 100) {
           if (Update.end()) {
             responseCode = 200;
-            responseText = "Firmware installed. The guitar is restarting in Bluetooth mode.";
+            responseText = "Firmware installed. The guitar is restarting.";
           } else {
             responseCode = 400;
             responseText = "Firmware validation failed. The previous firmware is still selected.";
@@ -402,12 +548,47 @@ void serveUpdate(const String& token, ControllerSettings& settings) {
 
   server.begin();
   const uint32_t startedAt = millis();
-  while (millis() - startedAt < updateWindowMs) {
-    server.handleClient();
-    delay(2);
+  bool wasConnected = false;
+  uint32_t lastReconnect = startedAt;
+  while (!setupHotspot || millis() - startedAt < updateWindowMs) {
+    const bool connected = setupHotspot || WiFi.status() == WL_CONNECTED;
+    if (!setupHotspot && connected != wasConnected) {
+      if (connected) {
+        Serial.printf("Home Wi-Fi connected: http://%s/\n", WiFi.localIP().toString().c_str());
+        if (MDNS.begin(hostname)) {
+          MDNS.addService("http", "tcp", 80);
+        }
+      } else {
+        MDNS.end();
+        lastReconnect = millis();
+      }
+    }
+    wasConnected = connected;
+    if (connected) {
+      server.handleClient();
+    } else if (millis() - lastReconnect >= reconnectIntervalMs) {
+      lastReconnect = millis();
+      WiFi.reconnect();
+    }
+    delay(setupHotspot ? 2 : 10);
   }
   server.stop();
   ESP.restart();
+}
+
+void homeWifiTask(void*) {
+  WiFi.persistent(false);
+  WiFi.setHostname(hostname);
+  if (WiFi.mode(WIFI_STA)) {
+    WiFi.setAutoReconnect(true);
+    if (homeWifi.networkPassword[0] == '\0') {
+      WiFi.setMinSecurity(WIFI_AUTH_OPEN);
+    }
+    WiFi.begin(homeWifi.ssid, homeWifi.networkPassword);
+    auto settings = loadControllerSettings();
+    serveUpdate(randomHex() + randomHex(), settings, &homeWifi);
+  }
+  vTaskDelete(nullptr);
 }
 }  // namespace
 
@@ -434,4 +615,15 @@ void startWifiUpdateIfRequested(uint8_t startPin, uint8_t selectPin, ControllerS
   Serial.printf("Update Wi-Fi: %s\nPassword: %s\nUpdate page: http://%s/\n",
                 wifiName, wifiPassword, WiFi.softAPIP().toString().c_str());
   serveUpdate(randomHex() + randomHex(), settings);
+}
+
+void startHomeWifi() {
+  if (loadHomeWifi(homeWifi) &&
+      xTaskCreate(homeWifiTask, "guitar-wifi", 8192, nullptr, 1, nullptr) != pdPASS) {
+    Serial.println("Could not start home Wi-Fi. Bluetooth remains available.");
+  }
+}
+
+void publishWifiWhammyReading(int sample) {
+  latestWhammyAdc.store(sample);
 }

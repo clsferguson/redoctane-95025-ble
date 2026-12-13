@@ -8,7 +8,6 @@ namespace {
 constexpr uint8_t startPin = 21;
 constexpr uint8_t selectPin = 22;
 constexpr uint8_t bootPin = 0;
-constexpr uint8_t testButton = BUTTON_10;
 constexpr uint32_t debounceMs = 5;
 constexpr uint32_t calibrationHoldMs = 1000;
 constexpr uint32_t updateTapMaximumMs = 350;
@@ -48,9 +47,9 @@ ButtonInput buttons[] = {
     {19, BUTTON_7},  // Strum down
     {startPin, BUTTON_8},
     {selectPin, BUTTON_9},
-    {bootPin, testButton},
 };
-ButtonInput& bootButton = buttons[sizeof(buttons) / sizeof(buttons[0]) - 1];
+constexpr uint8_t buttonCount = sizeof(buttons) / sizeof(buttons[0]);
+ButtonInput bootButton{bootPin, 0};
 
 BleGamepad gamepad("RedOctane 95025 BLE", "DIY Guitar");
 BleGamepadConfiguration configuration;
@@ -134,6 +133,7 @@ void setup() {
   for (auto& button : buttons) {
     button.begin();
   }
+  bootButton.begin();
   analogReadResolution(12);
   analogSetPinAttenuation(whammyPin, ADC_11db);
   settings = loadControllerSettings();
@@ -149,7 +149,7 @@ void setup() {
     }
   }
 
-  configuration.setButtonCount(testButton);
+  configuration.setButtonCount(buttonCount);
   configuration.setHatSwitchCount(0);
   configuration.setWhichAxes(false, false, true, false, false, false, false, false);
   configuration.setWhichSpecialButtons(false, false, false, false, false, false, false, false);
@@ -157,6 +157,7 @@ void setup() {
   configuration.setAxesMax(whammyAxisMaximum);
   configuration.setAutoReport(false);
   gamepad.begin(&configuration);
+  startHomeWifi();
 }
 
 void loop() {
@@ -164,7 +165,9 @@ void loop() {
   for (auto& button : buttons) {
     button.update(now);
   }
+  bootButton.update(now);
   filteredAdc = (3 * filteredAdc + analogRead(whammyPin) + 2) / 4;
+  publishWifiWhammyReading(filteredAdc);
   updateBootGesture(bootButton.pressed, now);
   updateCalibration(bootButton.pressed, now);
 
