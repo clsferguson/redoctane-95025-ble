@@ -1,0 +1,29 @@
+name: Build ESP32 firmware
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  firmware:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+      - uses: arduino/setup-arduino-cli@v2
+        with:
+          version: "1.6.0"
+      - name: Compile USB and Wi-Fi firmware
+        run: bash build.sh --install
+      - uses: actions/upload-artifact@v7
+        with:
+          name: redoctane-95025-esp32
+          path: |
+            dist/redoctane-95025-usb.bin
+            dist/redoctane-95025-ota.bin
+            dist/SHA256SUMS
+          if-no-files-found: error
