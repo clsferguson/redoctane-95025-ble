@@ -4,8 +4,8 @@ This firmware turns the original ESP-WROOM-32 dev board into a Bluetooth LE game
 
 ## Flash and test the bare ESP32
 
-1. In GitHub Actions, open the latest successful **Build ESP32 firmware** run and download its **redoctane-95025-esp32** artifact.
-2. Extract `redoctane-95025-usb.bin`. Close other programs using the serial port. In Chrome or Edge, open [ESPHome Web](https://web.esphome.io/), choose **Connect**, select the board's serial port, and then choose **Install** and the USB file. With an address-aware flasher, write the whole file at **`0x0000`**. The merged image installs the bootloader, partition table, and application. Flashing it can overwrite existing firmware and saved settings.
+1. Download `redoctane-95025-usb.bin` from the [latest firmware release](../../releases/latest). The release also includes the Wi-Fi update image and checksums.
+2. Close other programs using the serial port. In Chrome or Edge, open [ESPHome Web](https://web.esphome.io/), choose **Connect**, select the board's serial port, and then choose **Install** and the USB file. With an address-aware flasher, write the whole file at **`0x0000`**. The merged image installs the bootloader, partition table, and application. Flashing it can overwrite existing firmware and saved settings.
 3. Connect the board to a PC with Micro-USB and pair **RedOctane 95025 BLE** in Windows Bluetooth settings.
 4. Run `joy.cpl`, select the gamepad and open **Properties**. Briefly short **GPIO25** to **GND** on the bare board to test **Button 1**. Holding BOOT during reset puts the chip in flashing mode. If Windows still shows Button 10 after an update, remove the guitar from Bluetooth settings and pair it again.
 
@@ -65,6 +65,10 @@ Calibrate the whammy from the Wi-Fi page with the case closed.
 The Z axis stays at zero until a calibration is saved.
 
 In Clone Hero, map all five frets, both strum directions, Start, Select, and the Z axis. Select can also be used for Star Power.
+
+## Firmware builds and releases
+
+GitHub Actions builds both images on pushes to `main` and on manual runs. Successful builds of `main` publish the USB and Wi-Fi images and `SHA256SUMS` directly to [Releases](../../releases). The workflow also keeps a downloadable build artifact.
 
 ## Build locally
 
