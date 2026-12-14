@@ -1,6 +1,13 @@
 # RedOctane 95025 Bluetooth guitar
 
-This firmware turns the original ESP-WROOM-32 dev board into a Bluetooth LE gamepad for a RedOctane 95025 guitar. It uses GPIO inputs for buttons and one analog axis for the whammy.
+This mod turns a RedOctane 95025 wireless PlayStation 2 guitar into a Bluetooth LE gamepad. The ESP32 reads the original switches and the analog whammy bar.
+
+## Hardware used
+
+The wiring below is for the RedOctane guitar marked **Part No. 95025** and the pictured **38-pin ESP-WROOM-32 development board with Micro-USB**. Use the GPIO numbers in the wiring table when locating pins on the board. Other boards may lay out their headers differently.
+
+<img src="docs/photos/redoctane-95025-label.jpg" width="390" alt="Guitar label showing RedOctane part number 95025">
+<img src="docs/photos/esp-wroom-32-dev-board.jpg" width="390" alt="38-pin ESP-WROOM-32 development board showing the GPIO labels and Micro-USB port">
 
 ## Flash and test the bare ESP32
 
@@ -8,15 +15,6 @@ This firmware turns the original ESP-WROOM-32 dev board into a Bluetooth LE game
 2. Close other programs using the serial port. In Chrome or Edge, open [ESPHome Web](https://web.esphome.io/), choose **Connect**, select the board's serial port, and then choose **Install** and the USB file. With an address-aware flasher, write the whole file at **`0x0000`**. The merged image installs the bootloader, partition table, and application. Flashing it can overwrite existing firmware and saved settings.
 3. Connect the board to a PC with Micro-USB and pair **RedOctane 95025 BLE** in Windows Bluetooth settings.
 4. Run `joy.cpl`, select the gamepad and open **Properties**. Briefly short **GPIO25** to **GND** on the bare board to test **Button 1**. Holding BOOT during reset puts the chip in flashing mode. If Windows still shows Button 10 after an update, remove the guitar from Bluetooth settings and pair it again.
-
-The target is **ESP32 Dev Module**, with **4 MB flash** and **DIO** mode.
-
-If the old ESPHome Flasher reports `magic byte=FF, should be E9`, open ESPHome Web instead. The USB image starts with padding so that the bootloader lands at `0x1000`. On Windows, you can also install Espressif esptool and run these commands in the directory containing the file, using the COM port shown for your board.
-
-```powershell
-py -m pip install esptool
-py -m esptool --chip esp32 --port COM4 write-flash 0x0000 redoctane-95025-usb.bin
-```
 
 ## Wi-Fi settings and updates
 
@@ -36,7 +34,10 @@ Wi-Fi credentials are saved on the ESP32. To change them, re-enter the setup hot
 
 ## Wire the guitar
 
-Keep the strum switches mounted on the stock board and electrically isolate their contacts from the original signal circuitry. Each switch closes its GPIO to ESP32 ground. Isolate the fret ribbon and all three whammy leads from the stock electronics before connecting them. Confirm the wire order and switch directions with a multimeter.
+We kept the stock main board in place because it holds the two strum switches. The new leads are soldered to the control connections on the stock board and routed to the ESP32. We soldered all the control grounds together and connected them to an ESP32 `GND` pin. Each button or strum switch pulls its assigned GPIO to that common ground when pressed. Verify the pads and switch directions with a multimeter before soldering.
+
+<img src="docs/photos/stock-board-strum-side.jpg" width="300" alt="Front of the stock board showing both strum switches and the blue radio module">
+<img src="docs/photos/stock-board-solder-side.jpg" width="300" alt="Solder side of the stock board showing the ribbon connection points and Start, Select, and ground labels">
 
 | Guitar control | ESP32 pin | Bluetooth report |
 | --- | --- | --- |
@@ -53,7 +54,20 @@ Keep the strum switches mounted on the stock board and electrically isolate thei
 | Whammy supply (`VDD L`) | `3V3` | |
 | Whammy and switch returns | `GND` | |
 
-Power the ESP32 through Micro-USB or from a regulated 5 V supply on its verified 5 V input. Use the ESP32's **3.3 V** rail for the whammy.
+The ESP32's **3.3 V** rail powers the whammy potentiometer. Its `LY` wiper goes to `GPIO34`, and its ground joins the switch grounds. The original radio module is still physically attached. With the control grounds rewired and the original battery wiring removed, the stock PS2 dongle is unlikely to work.
+
+<img src="docs/photos/esp32-wiring.jpg" width="340" alt="New wires soldered to the stock board and routed to the ESP32 in the guitar body">
+
+## Fit the case and power the guitar
+
+We hot-glued some of the soldered wires to the stock board for strain relief. We trimmed two plastic posts inside the back shell so it could close with the glue and wires in place.
+
+<img src="docs/photos/hot-glue-strain-relief.jpg" width="310" alt="Open guitar showing hot glue securing the added wiring and the mounted ESP32">
+<img src="docs/photos/trimmed-case-posts.jpg" width="310" alt="Two trimmed plastic posts inside the rear shell">
+
+We removed the stock AAA battery box wiring. The pictured build is powered through the ESP32's Micro-USB port. A rechargeable lithium battery setup is still being evaluated.
+
+## Calibrate and play
 
 Calibrate the whammy from the Wi-Fi page with the case closed.
 
@@ -69,6 +83,8 @@ In Clone Hero, map all five frets, both strum directions, Start, Select, and the
 ## Firmware builds and releases
 
 GitHub Actions builds both images on pushes to `main` and on manual runs. Successful builds of `main` publish the USB and Wi-Fi images and `SHA256SUMS` directly to [Releases](../../releases). The workflow also keeps a downloadable build artifact.
+
+Release tags use `YYYY.MM.NN` based on the date the build was triggered in the Edmonton time zone. Each month starts at `.00` and counts up for new releases, for example `2026.12.00` and `2026.12.01`. Rerunning a build that already has a release reuses its version.
 
 ## Build locally
 

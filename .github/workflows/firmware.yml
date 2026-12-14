@@ -39,10 +39,14 @@ jobs:
     timeout-minutes: 5
     permissions:
       contents: write
+      actions: read
     concurrency:
       group: redoctane-firmware-release
       queue: max
     steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
       - uses: actions/download-artifact@v8
         with:
           artifact-ids: ${{ needs.firmware.outputs.artifact_id }}
@@ -52,35 +56,4 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
-        run: |
-          (cd dist && sha256sum --check --strict SHA256SUMS)
-          tag="build-$GITHUB_RUN_NUMBER"
-          title="RedOctane 95025 firmware build $GITHUB_RUN_NUMBER"
-          assets=(dist/redoctane-95025-usb.bin dist/redoctane-95025-ota.bin dist/SHA256SUMS)
-
-          if draft=$(gh release view "$tag" --json isDraft --jq '.isDraft' 2>/dev/null); then
-            if [[ "$draft" == false ]]; then
-              echo "Release $tag is already published."
-              exit 0
-            fi
-            gh release upload "$tag" "${assets[@]}" --clobber
-          else
-            notes="$RUNNER_TEMP/release-notes.md"
-            cat > "$notes" <<'EOF'
-          ### Firmware downloads
-
-          - **USB installation** — flash `redoctane-95025-usb.bin` at `0x0000` using [ESPHome Web](https://web.esphome.io/) or esptool.
-          - **Wi-Fi update** — upload `redoctane-95025-ota.bin` through the guitar’s update page.
-          - **SHA-256 checksums** — verify both images with `SHA256SUMS`.
-          EOF
-            printf '\n[Source commit](%s/%s/commit/%s) · [GitHub Actions build](%s/%s/actions/runs/%s)\n' \
-              "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_SHA" \
-              "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" >> "$notes"
-            gh release create "$tag" "${assets[@]}" --draft --target "$GITHUB_SHA" --title "$title" --notes-file "$notes"
-          fi
-
-          latest=false
-          if [[ $(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/main" --jq '.object.sha') == "$GITHUB_SHA" ]]; then
-            latest=true
-          fi
-          gh release edit "$tag" --draft=false --latest="$latest"
+        run: bash .github/scripts/publish-firmware.sh
