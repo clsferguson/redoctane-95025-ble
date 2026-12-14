@@ -1,5 +1,7 @@
 #include <Arduino.h>
 #include <BleGamepad.h>
+#include <NimBLEDevice.h>
+#include <esp_system.h>
 
 #include "ControllerSettings.h"
 #include "WifiUpdate.h"
@@ -7,8 +9,10 @@
 namespace {
 constexpr uint8_t startPin = 21;
 constexpr uint8_t selectPin = 22;
+constexpr uint8_t greenPin = 25;
 constexpr uint8_t bootPin = 0;
 constexpr uint32_t debounceMs = 5;
+constexpr uint32_t factoryResetHoldMs = 5000;
 constexpr uint32_t calibrationHoldMs = 1000;
 constexpr uint32_t updateTapMaximumMs = 350;
 constexpr uint32_t updateTapWindowMs = 1500;
@@ -38,7 +42,7 @@ struct ButtonInput {
 };
 
 ButtonInput buttons[] = {
-    {25, BUTTON_1},  // Green
+    {greenPin, BUTTON_1},
     {26, BUTTON_2},  // Red
     {27, BUTTON_3},  // Yellow
     {32, BUTTON_4},  // Blue
@@ -62,6 +66,27 @@ uint32_t bootPressedAt = 0;
 bool calibrating = false;
 bool wasConnected = false;
 int lastAxisReport = 0;
+
+void factoryResetIfRequested() {
+  if (esp_reset_reason() != ESP_RST_POWERON) {
+    return;
+  }
+
+  const uint32_t startedAt = millis();
+  while (digitalRead(startPin) == LOW && digitalRead(selectPin) == LOW && digitalRead(greenPin) == LOW) {
+    if (millis() - startedAt >= factoryResetHoldMs) {
+      const bool wifiCleared = clearHomeWifiSettings();
+      const bool controlsCleared = clearControllerSettings();
+      const bool bondsCleared = NimBLEDevice::init("") && NimBLEDevice::deleteAllBonds();
+      if (!wifiCleared || !controlsCleared || !bondsCleared) {
+        Serial.println("Factory reset incomplete. Try again from power-off.");
+      }
+      restartInWifiUpdateMode();
+      return;
+    }
+    delay(debounceMs);
+  }
+}
 
 void updateBootGesture(bool pressed, uint32_t now) {
   static bool wasPressed = false;
@@ -133,6 +158,7 @@ void setup() {
   for (auto& button : buttons) {
     button.begin();
   }
+  factoryResetIfRequested();
   bootButton.begin();
   analogReadResolution(12);
   analogSetPinAttenuation(whammyPin, ADC_11db);

@@ -32,6 +32,12 @@ The setup hotspot times out after ten minutes. If you're upgrading from a build 
 
 Wi-Fi credentials are saved on the ESP32. To change them, re-enter the setup hotspot with **Start + Select** at power-on. Browser updates preserve saved settings.
 
+### Factory reset
+
+With the guitar powered off, hold **Start + Select + Green (Button 1)**, apply power, and keep all three held for at least **five seconds**. The guitar clears its saved home Wi-Fi credentials, settings password, whammy calibration, dead zone, strum direction setting, and Bluetooth pairings. It then restarts in the setup hotspot.
+
+Join **RedOctane-95025-Update** to set up Wi-Fi and recalibrate the whammy. If Windows still lists the old Bluetooth pairing, remove it and pair the guitar again.
+
 ## Wire the guitar
 
 We kept the stock main board in place because it holds the two strum switches. The new leads are soldered to the control connections on the stock board and routed to the ESP32. We soldered all the control grounds together and connected them to an ESP32 `GND` pin. Each button or strum switch pulls its assigned GPIO to that common ground when pressed. Verify the pads and switch directions with a multimeter before soldering.

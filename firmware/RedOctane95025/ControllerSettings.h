@@ -20,3 +20,4 @@ struct ControllerSettings {
 
 ControllerSettings loadControllerSettings();
 bool saveControllerSettings(const ControllerSettings& settings);
+bool clearControllerSettings();

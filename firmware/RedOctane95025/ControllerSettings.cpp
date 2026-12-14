@@ -52,3 +52,8 @@ bool saveControllerSettings(const ControllerSettings& settings) {
   return preferences.begin(storageNamespace, false) &&
          preferences.putBytes(settingsKey, &settings, sizeof(settings)) == sizeof(settings);
 }
+
+bool clearControllerSettings() {
+  Preferences preferences;
+  return preferences.begin(storageNamespace, false) && preferences.clear();
+}

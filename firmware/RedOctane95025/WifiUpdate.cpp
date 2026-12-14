@@ -20,6 +20,7 @@ constexpr char wifiName[] = "RedOctane-95025-Update";
 constexpr char hostname[] = "redoctane-95025";
 constexpr char webUser[] = "guitar";
 constexpr char webRealm[] = "RedOctane settings";
+constexpr char homeWifiNamespace[] = "home-wifi";
 constexpr uint32_t updateFlag = 0x95025a71;
 constexpr uint32_t updateWindowMs = 10 * 60 * 1000;
 constexpr uint32_t reconnectIntervalMs = 30000;
@@ -37,7 +38,7 @@ HomeWifiSettings homeWifi;
 
 bool loadHomeWifi(HomeWifiSettings& network) {
   Preferences prefs;
-  return prefs.begin("home-wifi", true) &&
+  return prefs.begin(homeWifiNamespace, true) &&
          prefs.getBytesLength("network-v1") == sizeof(network) &&
          prefs.getBytes("network-v1", &network, sizeof(network)) == sizeof(network) &&
          network.ssid[0] && !network.ssid[sizeof(network.ssid) - 1] &&
@@ -47,7 +48,7 @@ bool loadHomeWifi(HomeWifiSettings& network) {
 
 bool saveHomeWifi(const HomeWifiSettings& network) {
   Preferences prefs;
-  return prefs.begin("home-wifi", false) &&
+  return prefs.begin(homeWifiNamespace, false) &&
          prefs.putBytes("network-v1", &network, sizeof(network)) == sizeof(network);
 }
 
@@ -622,6 +623,11 @@ void startHomeWifi() {
       xTaskCreate(homeWifiTask, "guitar-wifi", 8192, nullptr, 1, nullptr) != pdPASS) {
     Serial.println("Could not start home Wi-Fi. Bluetooth remains available.");
   }
+}
+
+bool clearHomeWifiSettings() {
+  Preferences prefs;
+  return prefs.begin(homeWifiNamespace, false) && prefs.clear();
 }
 
 void publishWifiWhammyReading(int sample) {
